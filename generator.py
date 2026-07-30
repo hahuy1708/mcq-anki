@@ -54,18 +54,29 @@ LETTERS = ["A", "B", "C", "D"]
 # ----------------------------------------------------------------------
 
 FRONT_TEMPLATE = """
-<div class="card-front" id="mcq-front">
+<div class="card-content" id="mcq-card">
   <div class="question">{{Question}}</div>
-  <div class="options">
+  <div class="options" id="mcq-options">
     <div class="option" data-letter="A" onclick="mcqSelect(this)"><span class="label">A.</span> {{OptionA}}</div>
     <div class="option" data-letter="B" onclick="mcqSelect(this)"><span class="label">B.</span> {{OptionB}}</div>
     <div class="option" data-letter="C" onclick="mcqSelect(this)"><span class="label">C.</span> {{OptionC}}</div>
     <div class="option" data-letter="D" onclick="mcqSelect(this)"><span class="label">D.</span> {{OptionD}}</div>
   </div>
   <div class="feedback" id="mcq-feedback"></div>
+
+  <div class="reveal" id="mcq-reveal">
+    <div class="correct-answer">Correct answer: <strong>{{Correct}}</strong></div>
+    <div class="explanation-box">
+      <div class="explanation-title">Explanation</div>
+      <div class="explanation-text">{{Explanation}}</div>
+    </div>
+    {{#Reference}}
+    <div class="reference">Reference: {{Reference}}</div>
+    {{/Reference}}
+  </div>
 </div>
 
-<span id="correct-letter-front" style="display:none">{{Correct}}</span>
+<span id="correct-letter" style="display:none">{{Correct}}</span>
 <script>
 (function () {
   var answered = false;
@@ -75,11 +86,15 @@ FRONT_TEMPLATE = """
     if (answered) return; // lock the card after the first choice
     answered = true;
 
-    var correctEl = document.getElementById("correct-letter-front");
+    var correctEl = document.getElementById("correct-letter");
     var correctLetter = correctEl ? correctEl.textContent.trim().toUpperCase() : "";
     var chosenLetter = el.getAttribute("data-letter");
 
-    var options = document.querySelectorAll("#mcq-front .option");
+      try {
+        localStorage.setItem("mcqChosenLetter", chosenLetter);
+      } catch (e) {}
+
+    var options = document.querySelectorAll("#mcq-options .option");
     options.forEach(function (opt) {
       opt.classList.add("locked");
       var letter = opt.getAttribute("data-letter");
@@ -96,53 +111,76 @@ FRONT_TEMPLATE = """
         feedback.textContent = "\\u2714 Correct!";
         feedback.classList.add("feedback-correct");
       } else {
-        feedback.textContent = "\\u2718 Incorrect \\u2014 tap \\"Show Answer\\" for the explanation.";
+        feedback.textContent = "\\u2718 Incorrect";
         feedback.classList.add("feedback-incorrect");
       }
     }
+
+    // Reveal the explanation/reference right away -- no flip needed.
+    var reveal = document.getElementById("mcq-reveal");
+    if (reveal) {
+      reveal.classList.add("visible");
+    }
+
+    try {
+      setTimeout(function () {
+        if (typeof pycmd !== "undefined") {
+          pycmd("ans");
+        } else if (typeof study !== "undefined" && study.drawAnswer) {
+          study.drawAnswer();
+        } else if (
+          typeof AnkiDroidJS !== "undefined" &&
+          typeof showAnswer !== "undefined"
+        ) {
+          showAnswer();
+        } else if (window.anki && window.anki.sendMessage2) {
+          window.anki.sendMessage2("ankitap", "midCenter");
+        }
+      }, 150);
+    } catch (e) {}
   };
 })();
 </script>
 """.strip()
 
+
 BACK_TEMPLATE = """
 {{FrontSide}}
-<hr id="answer">
-<div class="card-back">
-  <div class="options">
-    <div class="option" data-letter="A"><span class="label">A.</span> {{OptionA}}</div>
-    <div class="option" data-letter="B"><span class="label">B.</span> {{OptionB}}</div>
-    <div class="option" data-letter="C"><span class="label">C.</span> {{OptionC}}</div>
-    <div class="option" data-letter="D"><span class="label">D.</span> {{OptionD}}</div>
-  </div>
-
-  <div class="correct-answer">Correct answer: <strong>{{Correct}}</strong></div>
-
-  <div class="explanation-box">
-    <div class="explanation-title">Explanation</div>
-    <div class="explanation-text">{{Explanation}}</div>
-  </div>
-
-  {{#Reference}}
-  <div class="reference">Reference: {{Reference}}</div>
-  {{/Reference}}
-</div>
-
-<span id="correct-letter" style="display:none">{{Correct}}</span>
 <script>
 (function () {
+  // Fallback for the case where the answer side is reached without
+  // picking an option first (e.g. pressing space right away): make
+  // sure the correct option and the explanation/reference show up
+  // regardless. Safe to run even if mcqSelect() already ran.
   var el = document.getElementById("correct-letter");
   if (!el) return;
   var correctLetter = el.textContent.trim().toUpperCase();
-  var options = document.querySelectorAll(".card-back .option");
+
+  var chosenLetter = null;
+  try {
+    chosenLetter = localStorage.getItem("mcqChosenLetter");
+    localStorage.removeItem("mcqChosenLetter");
+  } catch (e) {}
+
+  var options = document.querySelectorAll("#mcq-options .option");
   options.forEach(function (opt) {
-    if (opt.getAttribute("data-letter") === correctLetter) {
+    opt.classList.add("locked");
+    var letter = opt.getAttribute("data-letter");
+    if (letter === correctLetter) {
       opt.classList.add("correct");
+    } else if (chosenLetter && letter === chosenLetter) {
+      opt.classList.add("incorrect");
     }
   });
+
+  var reveal = document.getElementById("mcq-reveal");
+  if (reveal) {
+    reveal.classList.add("visible");
+  }
 })();
 </script>
 """.strip()
+
 
 CARD_CSS = """
 .card {
@@ -220,6 +258,15 @@ CARD_CSS = """
 
 .feedback-incorrect {
     color: #c62828;
+}
+
+.reveal {
+    display: none;
+    margin-top: 8px;
+}
+
+.reveal.visible {
+    display: block;
 }
 
 .correct-answer {
